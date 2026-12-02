@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Imali AI voice agent: live board</title>
+<style>
+  :root { color-scheme: light; --ink: #14201a; --muted: #5b6b62; --line: #d9e2dc; --paper: #f7f5ef; --mark: #0f7a4a; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--paper); }
+  main { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 24px; padding: 24px; max-width: 1200px; margin: 0 auto; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; padding: 16px; } }
+  h1 { font-size: 15px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+  .amount { font-size: 28px; font-weight: 700; }
+  .status { display: inline-block; margin-top: 8px; padding: 2px 10px; border-radius: 99px; background: #eef3ef; }
+  .status.done { background: var(--mark); color: #fff; }
+  .row { display: grid; grid-template-columns: 70px 72px 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .who { font-weight: 600; } .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .interrupt .who { color: #a23b1d; } .outcome .who { color: var(--mark); }
+  .ms { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <section><h1>Record</h1><div id="record"></div></section>
+  <section><h1>Call</h1><div id="call" class="card">No call yet.</div></section>
+</main>
+<script>
+const money = (c, cur) => (cur === "ZAR" ? "R" : cur + " ") + (c / 100).toLocaleString("en-ZA", {minimumFractionDigits: 2});
+const esc = s => String(s ?? "").replace(/[&<>"]/g, ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[ch]));
+async function tick() {
+  try {
+    const r = await fetch("board.json", {cache: "no-store"}); const d = await r.json();
+    const call = d.live[0] || d.recent[0];
+    const inv = d.book.invoices.find(i => call && i.invoice_number === call.invoice) || d.book.invoices[0];
+    const c = inv.collection;
+    document.getElementById("record").innerHTML = `<div class="card"><div>${esc(d.book.business)} · ${esc(inv.invoice_number)}</div>
+      <div>${esc(inv.client_name)}</div><div class="amount">${money(inv.balance_cents, inv.currency)}</div>
+      <div class="ms">due ${esc(inv.due_date)}</div>
+      <div class="status ${c ? "done" : ""}">${esc(inv.collection_status)}${c && c.on ? " · " + esc(c.on) : ""}${c && c.amount_cents ? " · " + money(c.amount_cents, inv.currency) : ""}</div>
+      ${c && c.note ? `<div class="ms">${esc(c.note)}</div>` : ""}</div>`;
+    if (call) {
+      document.getElementById("call").innerHTML = `<div class="ms">caller ${esc(call.caller)} · ${call.ended ? "ended" : "live"}</div>` +
+        call.events.map(e => `<div class="row ${e.kind}"><span class="t">${(e.t_ms / 1000).toFixed(1)} s</span><span class="who">${esc(e.kind)}</span>
+        <span>${esc(e.text)}${e.first_word_ms ? ` <span class="ms">first word ${e.first_word_ms} ms</span>` : ""}</span></div>`).join("");
+    }
+  } catch (e) { /* the next tick tries again */ }
+}
+tick(); setInterval(tick, 1000);
+</script>
+</body>
+</html>

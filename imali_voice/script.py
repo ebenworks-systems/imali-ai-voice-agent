@@ -1,0 +1,172 @@
+"""What the agent says first, what the model is told, and how its decisions are checked.
+
+The opening line is built from the record, not by the model: Twilio speaks it as the welcome greeting the
+moment it answers, so the caller hears the exact balance with no model wait.
+
+Every model reply begins with one control line, ``ACTION {json}``, and the spoken words follow it. The
+session reads the control line before a single word goes to Twilio, checks it against the record, writes a
+valid outcome to the book, and only then lets the words through. A control line that fails the check is
+never acted on, and the caller hears a fixed question instead.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Any
+
+from .records import OUTCOME_KINDS, Business, Invoice, Outcome
+from .speech import date_words, duration_words, invoice_words, money_words, number_words
+
+LONGEST_PROMISE_DAYS = 60
+CLARIFY_DATE = "Which day will you be able to pay it?"
+CLARIFY_FAR = "That's quite far off. Could you manage an earlier day?"
+
+
+def overdue_days(invoice: Invoice, today: date) -> int:
+    if not invoice.due_date:
+        return 0
+    return max((today - invoice.due_date).days, 0)
+
+
+def opening_line(invoice: Invoice, business: Business, today: date) -> str:
+    """The welcome greeting: who is speaking, the balance, the due date and one question."""
+    balance = money_words(invoice.balance_cents, invoice.currency)
+    parts = [f"Hi {invoice.first_name}, this is Imali AI, the assistant for {business.name}."]
+    if invoice.paid_cents:
+        parts.append(f"Thank you for the {money_words(invoice.paid_cents, invoice.currency)} you've paid; "
+                     f"{balance} is still open on {invoice_words(invoice.invoice_number)}.")
+    else:
+        parts.append(f"I'm calling about {invoice_words(invoice.invoice_number)} for {balance}.")
+    if invoice.due_date:
+        parts.append(f"It was due on {date_words(invoice.due_date, today)}.")
+    parts.append("Are you able to pay it this week?")
+    return " ".join(parts)
+
+
+def _line_words(invoice: Invoice) -> str:
+    out = []
+    for line in invoice.lines:
+        try:
+            qty = number_words(int(float(line.quantity)))
+        except ValueError:
+            qty = line.quantity
+        out.append(f"{qty} of {line.description} at {money_words(line.unit_price_cents, invoice.currency)} each")
+    return "; ".join(out) or "no item list on this invoice"
+
+
+def system_prompt(invoice: Invoice, business: Business, today: date, current: dict[str, Any] | None) -> str:
+    """Short on purpose: a smaller prompt reaches the first spoken word sooner."""
+    days = overdue_days(invoice, today)
+    owed = money_words(invoice.balance_cents, invoice.currency)
+    facts = [
+        f"Today is {date_words(today)} ({today.isoformat()}).",
+        f"Shop: {business.name}. Owner: {business.owner}. How to pay: {business.how_to_pay}.",
+        f"Customer: {invoice.client_name}.",
+        f"Invoice: {invoice_words(invoice.invoice_number)} ({invoice.invoice_number}), issued "
+        f"{date_words(invoice.issue_date)}.",
+        f"Items: {_line_words(invoice)}.",
+        f"Total: {money_words(invoice.total_cents, invoice.currency)}. Already paid: "
+        f"{money_words(invoice.paid_cents, invoice.currency) if invoice.paid_cents else 'nothing'}. "
+        f"Still owed: {owed} ({invoice.balance_cents} cents).",
+    ]
+    if invoice.due_date:
+        facts.append(f"Due: {date_words(invoice.due_date)} ({invoice.due_date.isoformat()}), "
+                     f"{duration_words(days)} ago." if days else
+                     f"Due: {date_words(invoice.due_date)} ({invoice.due_date.isoformat()}).")
+    if current:
+        facts.append(f"Already agreed on this call: {json.dumps(current, default=str)}.")
+    rules = f"""You are Imali AI, the voice assistant of {business.name}, on a live phone call with {invoice.client_name} about money they owe. You opened the call by stating the balance and asking if they can pay this week.
+
+Facts from the shop's records (the only facts you may state):
+{chr(10).join('- ' + f for f in facts)}
+
+How to speak:
+- One or two short sentences, under 30 words. Warm, calm and plain, like a person from the shop.
+- Say amounts and dates in words exactly as the facts give them. No digits, symbols, lists or markdown.
+- If your last message ends with a dash, the caller cut you off there: answer what they said, do not repeat yourself.
+- Never pressure, threaten or mention penalties, credit scores or legal action. Do not give financial advice.
+- If they ask something the facts do not answer, say {business.owner} will follow up on it.
+- If the caller says they are not {invoice.client_name}, apologise, share nothing more about the invoice and say goodbye.
+
+Your goal: agree a day to pay what is still owed, or learn that they decline, dispute it or want a call back. If they say yes without a day, ask which day. A part payment is fine: agree the amount and the day.
+
+Every reply starts with one control line, then your spoken words on the next line:
+ACTION {{"outcome": "none"}}
+Use "none" unless the caller has just agreed something new. The other outcomes:
+ACTION {{"outcome": "confirmed", "date": "YYYY-MM-DD", "amount_cents": {invoice.balance_cents}}}  (amount_cents defaults to everything still owed)
+ACTION {{"outcome": "declined", "note": "their reason in a few words"}}
+ACTION {{"outcome": "disputed", "note": "what they dispute"}}
+ACTION {{"outcome": "callback", "date": "YYYY-MM-DD or null", "note": "why"}}
+ACTION {{"outcome": "wrong_person"}}
+Add "end": true when you are saying goodbye and the call is finished. Never speak the control line or mention it."""
+    return rules
+
+
+@dataclass
+class Action:
+    outcome: str = "none"
+    on: date | None = None
+    amount_cents: int | None = None
+    note: str = ""
+    end: bool = False
+    readable: bool = True
+
+
+_ACTION_RE = re.compile(r"^\s*`*\s*ACTION\s*:?\s*(\{.*\})\s*`*\s*$", re.IGNORECASE)
+
+
+def parse_action(line: str) -> Action | None:
+    """The control line, or None when the line is not one (the model forgot it: the line is speech)."""
+    m = _ACTION_RE.match(line)
+    if not m:
+        return None
+    try:
+        raw = json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return Action(readable=False)
+    if not isinstance(raw, dict):
+        return Action(readable=False)
+    outcome = str(raw.get("outcome") or "none").strip().lower()
+    on = None
+    if raw.get("date") not in (None, "", "null"):
+        try:
+            on = date.fromisoformat(str(raw["date"])[:10])
+        except ValueError:
+            on = None
+    amount = raw.get("amount_cents")
+    try:
+        amount = int(amount) if amount not in (None, "") else None
+    except (TypeError, ValueError):
+        amount = None
+    note = str(raw.get("note") or "")[:200]
+    return Action(outcome=outcome, on=on, amount_cents=amount, note=note, end=bool(raw.get("end")))
+
+
+@dataclass
+class Checked:
+    outcome: Outcome | None
+    end: bool
+    clarify: str | None = None
+
+
+def check_action(action: Action, invoice: Invoice, today: date, call_id: str) -> Checked:
+    """Turn a control line into an outcome the book may record, or a question to ask instead."""
+    kind = action.outcome
+    if kind == "none" or not action.readable:
+        return Checked(None, action.end if action.readable else False)
+    if kind not in OUTCOME_KINDS:
+        return Checked(None, False)
+    if kind == "confirmed":
+        if action.on is None or action.on < today:
+            return Checked(None, False, CLARIFY_DATE)
+        if action.on > today + timedelta(days=LONGEST_PROMISE_DAYS):
+            return Checked(None, False, CLARIFY_FAR)
+        amount = action.amount_cents
+        if amount is None or amount <= 0 or amount > invoice.balance_cents:
+            amount = invoice.balance_cents
+        return Checked(Outcome(kind="confirmed", call_id=call_id, amount_cents=amount, on=action.on,
+                               note=action.note), action.end)
+    on = action.on if kind == "callback" and action.on and action.on >= today else None
+    return Checked(Outcome(kind=kind, call_id=call_id, on=on, note=action.note), action.end)  # type: ignore[arg-type]

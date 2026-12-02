@@ -1,0 +1,97 @@
+{
+ "about": "An invented shop for the Imali AI voice agent demo. Every name, number and amount here is made up; the phone numbers are in the 555-01xx range kept for fiction. Invoices use the field names of Imali AI's merchant API (GET /api/v1/merchant/invoices); paid_cents is this demo's own field for a part payment.",
+ "business": {
+  "name": "Thandi's Corner Shop",
+  "owner": "Thandi",
+  "default_currency": "ZAR",
+  "timezone": "Africa/Johannesburg",
+  "how_to_pay": "by EFT with the invoice number as the reference, or in cash at the shop"
+ },
+ "default_invoice": "inv-sipho-0042",
+ "invoices": [
+  {
+   "id": "inv-sipho-0042",
+   "invoice_number": "INV-0042",
+   "status": "overdue",
+   "client_name": "Sipho Dube",
+   "client_phone": "+12025550142",
+   "client_email": null,
+   "currency": "ZAR",
+   "subtotal_cents": 124000,
+   "vat_cents": 0,
+   "total_cents": 124000,
+   "issue_date": "2026-10-31",
+   "due_date": "2026-11-14",
+   "paid_at": null,
+   "lines": [
+    {
+     "description": "Maize meal, 10 kg",
+     "quantity": "4",
+     "unit_price_cents": 14500
+    },
+    {
+     "description": "Cooking oil, 2 litres",
+     "quantity": "4",
+     "unit_price_cents": 6900
+    },
+    {
+     "description": "Sugar, 5 kg",
+     "quantity": "4",
+     "unit_price_cents": 9600
+    }
+   ],
+   "paid_cents": 0
+  },
+  {
+   "id": "inv-lerato-0051",
+   "invoice_number": "INV-0051",
+   "status": "overdue",
+   "client_name": "Lerato Mokoena",
+   "client_phone": "+12025550173",
+   "client_email": null,
+   "currency": "ZAR",
+   "subtotal_cents": 38050,
+   "vat_cents": 0,
+   "total_cents": 38050,
+   "issue_date": "2026-11-07",
+   "due_date": "2026-11-21",
+   "paid_at": null,
+   "lines": [
+    {
+     "description": "Bread, white loaf",
+     "quantity": "10",
+     "unit_price_cents": 1850
+    },
+    {
+     "description": "Eggs, tray of 30",
+     "quantity": "2",
+     "unit_price_cents": 9775
+    }
+   ],
+   "paid_cents": 0
+  },
+  {
+   "id": "inv-grace-0038",
+   "invoice_number": "INV-0038",
+   "status": "overdue",
+   "client_name": "Grace Banda",
+   "client_phone": "+12025550119",
+   "client_email": null,
+   "currency": "ZAR",
+   "subtotal_cents": 250000,
+   "vat_cents": 0,
+   "total_cents": 250000,
+   "issue_date": "2026-10-17",
+   "due_date": "2026-10-31",
+   "paid_at": null,
+   "lines": [
+    {
+     "description": "Soft drinks, 24 can case",
+     "quantity": "10",
+     "unit_price_cents": 25000
+    }
+   ],
+   "paid_cents": 100000
+  }
+ ]
+}
