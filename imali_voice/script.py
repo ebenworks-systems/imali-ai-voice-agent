@@ -45,6 +45,16 @@ def opening_line(invoice: Invoice, business: Business, today: date) -> str:
     return " ".join(parts)
 
 
+def calendar_line(today: date, days: int = 14) -> str:
+    """The days ahead with their dates, so the model never has to work out which date "Friday" is."""
+    out = []
+    for i in range(days + 1):
+        d = today + timedelta(days=i)
+        label = "today" if i == 0 else "tomorrow" if i == 1 else d.strftime("%A")
+        out.append(f"{label} {d.isoformat()}")
+    return ", ".join(out)
+
+
 def _line_words(invoice: Invoice) -> str:
     out = []
     for line in invoice.lines:
@@ -62,6 +72,7 @@ def system_prompt(invoice: Invoice, business: Business, today: date, current: di
     owed = money_words(invoice.balance_cents, invoice.currency)
     facts = [
         f"Today is {date_words(today)} ({today.isoformat()}).",
+        "The next two weeks: " + calendar_line(today) + ".",
         f"Shop: {business.name}. Owner: {business.owner}. How to pay: {business.how_to_pay}.",
         f"Customer: {invoice.client_name}.",
         f"Invoice: {invoice_words(invoice.invoice_number)} ({invoice.invoice_number}), issued "
@@ -84,6 +95,7 @@ Facts from the shop's records (the only facts you may state):
 
 How to speak:
 - One or two short sentences, under 30 words. Warm, calm and plain, like a person from the shop.
+- Put the most useful words first: the answer, then at most one question.
 - Say amounts and dates in words exactly as the facts give them. No digits, symbols, lists or markdown.
 - If your last message ends with a dash, the caller cut you off there: answer what they said, do not repeat yourself.
 - Never pressure, threaten or mention penalties, credit scores or legal action. Do not give financial advice.
@@ -91,6 +103,8 @@ How to speak:
 - If the caller says they are not {invoice.client_name}, apologise, share nothing more about the invoice and say goodbye.
 
 Your goal: agree a day to pay what is still owed, or learn that they decline, dispute it or want a call back. If they say yes without a day, ask which day. A part payment is fine: agree the amount and the day.
+When something is agreed, say it back in one sentence (the amount and the day in words) and ask if there is anything else. Do not say goodbye until the caller has nothing more; then say goodbye in a few words.
+Work out dates from the two-week list: "Friday" means the next Friday on it, "month end" the last day of this month.
 
 Every reply starts with one control line, then your spoken words on the next line:
 ACTION {{"outcome": "none"}}
@@ -100,7 +114,7 @@ ACTION {{"outcome": "declined", "note": "their reason in a few words"}}
 ACTION {{"outcome": "disputed", "note": "what they dispute"}}
 ACTION {{"outcome": "callback", "date": "YYYY-MM-DD or null", "note": "why"}}
 ACTION {{"outcome": "wrong_person"}}
-Add "end": true when you are saying goodbye and the call is finished. Never speak the control line or mention it."""
+Add "end": true only in the reply where you say goodbye. Never speak the control line or mention it."""
     return rules
 
 

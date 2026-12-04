@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import re
 import socket
@@ -52,14 +53,32 @@ def load_scenarios(today: date) -> dict[str, Any]:
     friday = next_friday(today).isoformat()
     for sc in raw.values():
         sc["replies"] = [r.replace("{friday}", friday) for r in sc.get("replies", [])]
+        if sc.get("expect_on") == "{friday}":
+            sc["expect_on"] = friday
     return raw
+
+
+def as_expected(outcome: dict[str, Any], scenario: dict[str, Any]) -> bool:
+    """The record holds the outcome the caller gave: its kind, and for a promise the day and the amount."""
+    if outcome.get("kind") != scenario.get("expect"):
+        return False
+    if scenario.get("expect_on") and outcome.get("on") != scenario["expect_on"]:
+        return False
+    if scenario.get("expect_amount_cents") and outcome.get("amount_cents") != scenario["expect_amount_cents"]:
+        return False
+    return True
+
+
+def caller_number(call_sid: str) -> str:
+    """A different made-up caller for each call, from the 555-0100 to 555-0199 block kept for fiction."""
+    return "+1202555" + format(100 + int(hashlib.sha256(call_sid.encode()).hexdigest(), 16) % 100, "04d")
 
 
 async def fetch_twiml(base: str, call_sid: str, invoice: str | None) -> tuple[str, str, dict[str, str]]:
     params = {"invoice": invoice} if invoice else None
     async with httpx.AsyncClient(timeout=10) as client:
         r = await client.post(base.rstrip("/") + "/twiml", params=params,
-                              data={"CallSid": call_sid, "From": "+12025550100", "To": "+12025550199"})
+                              data={"CallSid": call_sid, "From": caller_number(call_sid), "To": "+12025550199"})
     r.raise_for_status()
     root = ElementTree.fromstring(r.text)
     relay = root.find("./Connect/ConversationRelay")
@@ -115,6 +134,7 @@ class Call:
                                                "durationUntilInterruptMs": int(words / 2.6 * 1000)}))
                 turn["interrupted_after"] = heard
                 self.show("agent", heard + " —", f"cut off after {words} words")
+                await self.drain(0.2)
                 break
             if msg.get("last"):
                 break
@@ -122,6 +142,18 @@ class Call:
             self.show("agent", turn["agent"].strip(), f"first token {turn['first_token_ms']} ms")
         self.turns.append(turn)
         return turn
+
+    async def drain(self, seconds: float) -> None:
+        """Twilio drops the words it had queued once the caller cuts in, so the simulator drops them too."""
+        end = time.perf_counter() + seconds
+        while (left := end - time.perf_counter()) > 0:
+            try:
+                raw = await asyncio.wait_for(self.ws.recv(), timeout=left)
+            except (asyncio.TimeoutError, websockets.ConnectionClosed):
+                return
+            if json.loads(raw).get("type") == "end":
+                self.ended = True
+                return
 
     async def wait_for_end(self, seconds: float) -> None:
         if self.ended:
@@ -149,7 +181,7 @@ async def run_scenario(base: str, name: str, scenario: dict[str, Any], verbose: 
         call = Call(ws, verbose)
         call.show("agent", greeting, "welcome greeting, spoken by Twilio")
         await ws.send(json.dumps({"type": "setup", "sessionId": "VXsim", "callSid": call_sid,
-                                  "from": "+12025550100", "to": "+12025550199", "direction": "inbound",
+                                  "from": caller_number(call_sid), "to": "+12025550199", "direction": "inbound",
                                   "callType": "PSTN", "customParameters": custom}))
         for step in scenario["caller"]:
             await call.caller_says(step["say"], step.get("interrupt_after_words"), step.get("next_after_s"))
@@ -164,6 +196,8 @@ async def run_scenario(base: str, name: str, scenario: dict[str, Any], verbose: 
     timed = [t["first_token_ms"] for t in call.turns if t.get("first_token_ms") is not None]
     result = {"scenario": name, "call": call_sid, "ended_by_agent": call.ended,
               "outcome": outcome.get("kind"), "expected": scenario.get("expect"),
+              "on": outcome.get("on"), "amount_cents": outcome.get("amount_cents"),
+              "as_expected": as_expected(outcome, scenario),
               "first_token_ms": timed, "turns": call.turns,
               "server_first_word_ms": (record or {}).get("first_word_ms", [])}
     if verbose:
@@ -249,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 results.append(asyncio.run(run_scenario(a.url, name, scenarios[name], not a.quiet)))
     timed = [ms for r in results for ms in r["first_token_ms"]]
-    passed = sum(1 for r in results if r["outcome"] == r["expected"])
+    passed = sum(1 for r in results if r["as_expected"])
     print(f"\n{passed} of {len(results)} calls ended with the expected record; "
           f"{sum(1 for r in results if r['ended_by_agent'])} ended by the agent.")
     if timed:

@@ -15,9 +15,12 @@ import json
 import logging
 import os
 import secrets
+import sqlite3
+import threading
 import time
-from collections import OrderedDict, defaultdict
-from datetime import date, datetime
+from collections import OrderedDict
+from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import quoteattr
 from zoneinfo import ZoneInfo
@@ -41,6 +44,8 @@ BUSY_TWIML = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Say>The Imal
               "Please call again in a minute.</Say><Hangup/></Response>")
 LIMIT_TWIML = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Say>Thanks for trying the Imali AI demo "
                "line. This number has reached today's call limit.</Say><Hangup/></Response>")
+DAY_FULL_TWIML = ("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Say>Thanks for calling the Imali AI demo "
+                  "line. It has taken all of today's calls. Please try again tomorrow.</Say><Hangup/></Response>")
 HANGUP_TWIML = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Hangup/></Response>"
 
 
@@ -56,29 +61,67 @@ def make_book(settings: Settings) -> Book:
 def make_model(settings: Settings) -> ChatModel:
     if not (settings.llm_base_url and settings.llm_api_key):
         raise SystemExit("set LLM_BASE_URL and LLM_API_KEY (any OpenAI-compatible chat endpoint)")
-    return OpenAICompatible(settings.llm_base_url, settings.llm_api_key, settings.llm_model)
+    extra = json.loads(settings.llm_extra_body) if settings.llm_extra_body.strip() else {}
+    if not isinstance(extra, dict):
+        raise SystemExit("LLM_EXTRA_BODY must be a JSON object")
+    return OpenAICompatible(settings.llm_base_url, settings.llm_api_key, settings.llm_model, extra_body=extra)
+
+
+class DailyLimits:
+    """Each day's answered calls, per caller and for the whole line, kept in SQLite so a restart resets nothing.
+
+    Every call starts model turns, so the line has a daily ceiling as well as a per-number one. A caller is
+    counted by a salted hash of their number; the number itself is never stored. The salt lives in the same
+    file, so the counts survive a restart. Days are UTC days.
+    """
+
+    def __init__(self, path: Path | None, per_number: int, per_day: int) -> None:
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        self.per_number, self.per_day = per_number, per_day
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(str(path) if path else ":memory:", check_same_thread=False)
+        with self._db:
+            self._db.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v BLOB)")
+            self._db.execute("CREATE TABLE IF NOT EXISTS calls (day TEXT, who TEXT, n INTEGER, PRIMARY KEY (day, who))")
+            row = self._db.execute("SELECT v FROM meta WHERE k = 'salt'").fetchone()
+            if row is None:
+                self._db.execute("INSERT INTO meta VALUES ('salt', ?)", (secrets.token_bytes(16),))
+                row = self._db.execute("SELECT v FROM meta WHERE k = 'salt'").fetchone()
+        self._salt = bytes(row[0])
+
+    def admit(self, number: str, day: date | None = None) -> str | None:
+        """None when the call may be answered (and count it), else "day" or "number"."""
+        day_key = (day or datetime.now(timezone.utc).date()).isoformat()
+        who = hashlib.sha256(self._salt + number.encode()).hexdigest()[:16]
+        with self._lock, self._db:
+            def count(key: str) -> int:
+                row = self._db.execute("SELECT n FROM calls WHERE day = ? AND who = ?", (day_key, key)).fetchone()
+                return int(row[0]) if row else 0
+            if count("*") >= self.per_day:
+                return "day"
+            if count(who) >= self.per_number:
+                return "number"
+            for key in ("*", who):
+                self._db.execute("INSERT INTO calls VALUES (?, ?, 1) ON CONFLICT (day, who) DO UPDATE SET n = n + 1",
+                                 (day_key, key))
+        return None
 
 
 class Calls:
-    """Live and recent calls, the concurrency limit and the per-number daily limit."""
+    """Live and recent calls, the concurrency limit and the daily limits."""
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.live: dict[str, CallSession] = {}
         self.recent: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.pending: dict[str, tuple[float, str, str | None]] = {}   # call sid -> (time, greeting, invoice)
-        self._salt = secrets.token_bytes(16)  # numbers are counted by a salted hash, never kept
-        self._per_number: dict[tuple[str, date], int] = defaultdict(int)
+        self.limits = DailyLimits(settings.limits_path, settings.calls_per_number_per_day, settings.calls_per_day)
 
     def busy(self) -> bool:
         now = time.monotonic()
         self.pending = {k: v for k, v in self.pending.items() if now - v[0] < 30}
         return len(self.live) + len(self.pending) >= self.settings.max_calls
-
-    def over_daily_limit(self, number: str) -> bool:
-        key = (hashlib.sha256(self._salt + number.encode()).hexdigest()[:16], date.today())
-        self._per_number[key] += 1
-        return self._per_number[key] > self.settings.calls_per_number_per_day
 
     def finished(self, call_id: str, session: CallSession) -> None:
         self.live.pop(call_id, None)
@@ -118,8 +161,9 @@ def create_app(settings: Settings | None = None, book: Book | None = None, model
             return PlainTextResponse("signature check failed", status_code=403)
         if calls.busy():
             return Response(BUSY_TWIML, media_type="application/xml")
-        if calls.over_daily_limit(str(form.get("From", ""))):
-            return Response(LIMIT_TWIML, media_type="application/xml")
+        refused = calls.limits.admit(str(form.get("From", "")))
+        if refused:
+            return Response(DAY_FULL_TWIML if refused == "day" else LIMIT_TWIML, media_type="application/xml")
         call_sid = str(form.get("CallSid", "local"))
         invoice = await book.invoice_for_call(call_sid, request.query_params.get("invoice"))
         today = datetime.now(ZoneInfo(book.business.timezone or "UTC")).date()

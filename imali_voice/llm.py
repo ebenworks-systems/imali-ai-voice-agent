@@ -19,11 +19,13 @@ class ChatModel(Protocol):
 
 class OpenAICompatible:
     def __init__(self, base_url: str, api_key: str, model: str, max_tokens: int = 160,
-                 temperature: float = 0.3, client: httpx.AsyncClient | None = None) -> None:
+                 temperature: float = 0.3, client: httpx.AsyncClient | None = None,
+                 extra_body: dict[str, Any] | None = None) -> None:
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model = model
         self.max_tokens = max_tokens
         self.temperature = temperature
+        self.extra_body = dict(extra_body or {})
         self._headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         # One client per process keeps the TLS connection to the gateway warm between turns.
         self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=5.0),
@@ -32,7 +34,7 @@ class OpenAICompatible:
 
     async def stream(self, messages: Sequence[dict[str, str]]) -> AsyncIterator[str]:
         body: dict[str, Any] = {"model": self.model, "messages": list(messages), "stream": True,
-                                "max_tokens": self.max_tokens, "temperature": self.temperature}
+                                "max_tokens": self.max_tokens, "temperature": self.temperature, **self.extra_body}
         async with self._client.stream("POST", self.url, headers=self._headers, json=body) as r:
             if r.status_code != 200:
                 detail = (await r.aread())[:200]

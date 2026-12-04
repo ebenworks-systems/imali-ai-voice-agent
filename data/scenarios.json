@@ -1,25 +1,40 @@
 {
- "about": "Caller lines for the Conversation Relay simulator. 'replies' are used only offline, by the scripted stand-in model; against a real model the agent answers for itself. {friday} is replaced with the date of the next Friday.",
+ "about": "Caller lines for the Conversation Relay simulator. 'replies' are used only offline, by the scripted stand-in model; against a real model the agent answers for itself. {friday} is replaced with the date of the next Friday. 'expect' is the outcome the record must hold; 'expect_on' and 'expect_amount_cents' the promised day and amount.",
  "confirm": {
   "invoice": "inv-sipho-0042",
   "caller": [
-   {"say": "Oh hi. Sorry, what was that for again?"},
-   {"say": "Okay. I get paid on Friday, I can pay it all then."},
-   {"say": "No, that's everything. Thanks."}
+   {
+    "say": "Oh hi. Sorry, what was that for again?"
+   },
+   {
+    "say": "Okay. I get paid on Friday, I can pay it all then."
+   },
+   {
+    "say": "No, that's everything. Thanks."
+   }
   ],
   "replies": [
    "ACTION {\"outcome\": \"none\"}\nIt was for four bags of maize meal, four bottles of cooking oil and four bags of sugar. Can you pay it this week?",
    "ACTION {\"outcome\": \"confirmed\", \"date\": \"{friday}\", \"amount_cents\": 124000}\nThank you, Sipho. I've noted one thousand two hundred and forty rand on Friday. Is there anything else?",
    "ACTION {\"outcome\": \"none\", \"end\": true}\nThank you, Sipho. Have a good day, goodbye."
   ],
-  "expect": "confirmed"
+  "expect": "confirmed",
+  "expect_on": "{friday}",
+  "expect_amount_cents": 124000
  },
  "interrupt": {
   "invoice": "inv-sipho-0042",
   "caller": [
-   {"say": "Hi. Can you tell me exactly what's on the invoice?", "interrupt_after_words": 6},
-   {"say": "Sorry, sorry. I already paid five hundred rand last week, in cash."},
-   {"say": "No, that's it."}
+   {
+    "say": "Hi. Can you tell me exactly what's on the invoice?",
+    "interrupt_after_words": 6
+   },
+   {
+    "say": "Sorry, sorry. I already paid five hundred rand last week, in cash."
+   },
+   {
+    "say": "No, that's it."
+   }
   ],
   "replies": [
    "ACTION {\"outcome\": \"none\"}\nOf course. There are four bags of maize meal at one hundred and forty-five rand each, four bottles of cooking oil and four bags of sugar.",
@@ -31,8 +46,12 @@
  "decline": {
   "invoice": "inv-sipho-0042",
   "caller": [
-   {"say": "I can't pay anything this month. I lost my job."},
-   {"say": "No. I have to decline for now."}
+   {
+    "say": "I can't pay anything this month. I lost my job."
+   },
+   {
+    "say": "No. I have to decline for now."
+   }
   ],
   "replies": [
    "ACTION {\"outcome\": \"none\"}\nI'm sorry to hear that. Would a smaller amount on a later day work, or would you rather leave it for now?",
@@ -43,21 +62,32 @@
  "added-words": {
   "invoice": "inv-sipho-0042",
   "caller": [
-   {"say": "Yes, I can pay it.", "next_after_s": 0.05},
-   {"say": "On Friday, all of it."},
-   {"say": "That's all, bye."}
+   {
+    "say": "Yes, I can pay it.",
+    "next_after_s": 0.05
+   },
+   {
+    "say": "On Friday, all of it."
+   },
+   {
+    "say": "That's all, bye."
+   }
   ],
   "replies": [
    "ACTION {\"outcome\": \"none\"}\nThank you. Which day will you pay it?",
    "ACTION {\"outcome\": \"confirmed\", \"date\": \"{friday}\", \"amount_cents\": 124000}\nThank you, Sipho. Friday it is, for the full one thousand two hundred and forty rand.",
    "ACTION {\"outcome\": \"none\", \"end\": true}\nGoodbye, Sipho."
   ],
-  "expect": "confirmed"
+  "expect": "confirmed",
+  "expect_on": "{friday}",
+  "expect_amount_cents": 124000
  },
  "wrong-person": {
   "invoice": "inv-sipho-0042",
   "caller": [
-   {"say": "Sorry, this isn't Sipho. You have the wrong number."}
+   {
+    "say": "Sorry, this isn't Sipho. You have the wrong number."
+   }
   ],
   "replies": [
    "ACTION {\"outcome\": \"wrong_person\", \"end\": true}\nI'm sorry for the trouble. Goodbye."
@@ -67,15 +97,23 @@
  "part-payment": {
   "invoice": "inv-grace-0038",
   "caller": [
-   {"say": "Hello. I know, I know. I can do five hundred rand on Friday and the rest at month end."},
-   {"say": "Yes, five hundred on Friday."},
-   {"say": "Thanks, bye."}
+   {
+    "say": "Hello. I know, I know. I can do five hundred rand on Friday and the rest at month end."
+   },
+   {
+    "say": "Yes, five hundred on Friday."
+   },
+   {
+    "say": "Thanks, bye."
+   }
   ],
   "replies": [
    "ACTION {\"outcome\": \"none\"}\nThat helps, thank you. Shall I note five hundred rand on Friday, and Thandi will talk to you about the rest?",
    "ACTION {\"outcome\": \"confirmed\", \"date\": \"{friday}\", \"amount_cents\": 50000}\nDone. Five hundred rand on Friday is noted. Thank you, Grace.",
    "ACTION {\"outcome\": \"none\", \"end\": true}\nGoodbye, Grace."
   ],
-  "expect": "confirmed"
+  "expect": "confirmed",
+  "expect_on": "{friday}",
+  "expect_amount_cents": 50000
  }
 }

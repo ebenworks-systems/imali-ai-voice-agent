@@ -6,7 +6,7 @@ from xml.etree import ElementTree
 from starlette.testclient import TestClient
 from twilio.request_validator import RequestValidator
 
-from imali_voice.app import create_app
+from imali_voice.app import DailyLimits, create_app
 from imali_voice.config import Settings
 from imali_voice.llm import ScriptedModel
 from imali_voice.records import DemoBook
@@ -100,3 +100,25 @@ def test_the_socket_refuses_a_forged_signature(tmp_path):
         raise AssertionError("the socket accepted a forged signature")
     except Exception as e:  # starlette raises WebSocketDisconnect with code 1008
         assert "1008" in repr(e) or "WebSocketDisconnect" in type(e).__name__
+
+
+def test_the_line_has_a_daily_ceiling_for_every_caller_together(tmp_path):
+    client = TestClient(app_with([], tmp_path, calls_per_day=2, max_calls=50))
+    answers = []
+    for i in range(3):
+        form = call_form(sid=f"CA{i:032d}", number=f"+1202555010{i}")
+        answers.append(client.post("/twiml", data=form,
+                                   headers={"X-Twilio-Signature": sign(PUBLIC + "/twiml", form)}).text)
+    assert "ConversationRelay" in answers[1]
+    assert "all of today's calls" in answers[2] and "ConversationRelay" not in answers[2]
+
+
+def test_the_daily_counts_survive_a_restart_and_keep_no_number(tmp_path):
+    path = tmp_path / "limits.sqlite"
+    first = DailyLimits(path, per_number=2, per_day=10)
+    assert first.admit("+12025550100") is None
+    assert first.admit("+12025550100") is None
+    again = DailyLimits(path, per_number=2, per_day=10)   # a restart
+    assert again.admit("+12025550100") == "number"
+    assert again.admit("+12025550101") is None
+    assert b"5550100" not in path.read_bytes()

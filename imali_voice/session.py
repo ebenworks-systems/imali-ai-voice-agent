@@ -64,6 +64,7 @@ class Turn:
     caller: str
     agent: str = ""
     model_first_token_ms: float | None = None
+    provider: str | None = None             # which provider the gateway used for this reply
     first_word_ms: float | None = None
     reply_ms: float | None = None
     outcome: str | None = None
@@ -203,6 +204,7 @@ class CallSession:
             async for piece in stream:
                 if turn.model_first_token_ms is None:
                     turn.model_first_token_ms = (self.clock() - t0) * 1000
+                    turn.provider = getattr(self.model, "last_provider", None)
                 if reading_action:
                     buffer += piece
                     if "\n" not in buffer and len(buffer) < 400:
