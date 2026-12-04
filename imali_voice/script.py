@@ -33,7 +33,7 @@ def overdue_days(invoice: Invoice, today: date) -> int:
 def opening_line(invoice: Invoice, business: Business, today: date) -> str:
     """The welcome greeting: who is speaking, the balance, the due date and one question."""
     balance = money_words(invoice.balance_cents, invoice.currency)
-    parts = [f"Hi {invoice.first_name}, this is Imali AI, the assistant for {business.name}."]
+    parts = [f"Hi {invoice.first_name}, this is Imali AI calling for {business.name}."]
     if invoice.paid_cents:
         parts.append(f"Thank you for the {money_words(invoice.paid_cents, invoice.currency)} you've paid; "
                      f"{balance} is still open on {invoice_words(invoice.invoice_number)}.")
@@ -129,13 +129,70 @@ class Action:
 
 
 _ACTION_RE = re.compile(r"^\s*`*\s*ACTION\s*:?\s*(\{.*\})\s*`*\s*$", re.IGNORECASE)
+_ACTION_START = re.compile(r"^\s*`*\s*ACTION\s*:?\s*(\{|$)")
+
+
+def looks_like_action(text: str) -> bool:
+    """True when text starts like a control line, finished or not. Such text is never spoken."""
+    return bool(_ACTION_START.match(text))
+
+
+class SpeechFilter:
+    """Passes the model's words through and drops any later line that is a control line.
+
+    The model is told to write one control line, first. Now and then it writes a second one later in the
+    reply, or the token cap cuts one off. Text at the start of a line is held until it is clearly not
+    ``ACTION`` (at most six letters), so a caller never hears a control line read out.
+    """
+
+    def __init__(self) -> None:
+        self._held = ""
+        self._at_line_start = True
+        self._dropping = False
+
+    def feed(self, piece: str) -> str:
+        out: list[str] = []
+        for ch in piece:
+            if self._dropping:
+                if ch == "\n":
+                    self._dropping, self._at_line_start = False, True
+                continue
+            if not self._at_line_start:
+                out.append(ch)
+                self._at_line_start = ch == "\n"
+                continue
+            self._held += ch
+            if ch == "\n":
+                out.append(self._held)
+                self._held = ""
+                continue
+            word = self._held.lstrip(" \t`")
+            if not word or "ACTION".startswith(word):
+                continue                        # could still become a control line: keep holding
+            if word.startswith("ACTION") and not word[6].isalnum():
+                self._held, self._dropping = "", True   # a control line (a word such as ACTIONS is speech)
+                continue
+            out.append(self._held)
+            self._held, self._at_line_start = "", False
+        return "".join(out)
+
+    def flush(self) -> str:
+        """What is still held when the reply ends. A cut-off start of a control line is dropped."""
+        held, self._held = self._held, ""
+        if self._dropping or looks_like_action(held):
+            return ""
+        word = held.lstrip(" \t`")
+        return "" if len(word) >= 3 and "ACTION".startswith(word) else held
 
 
 def parse_action(line: str) -> Action | None:
-    """The control line, or None when the line is not one (the model forgot it: the line is speech)."""
+    """The control line, or None when the line is not one (the model forgot it: the line is speech).
+
+    A line that starts like a control line but is cut off or broken is an unreadable action, never speech.
+    """
     m = _ACTION_RE.match(line)
     if not m:
-        return None
+        return Action(readable=False) if looks_like_action(line) else None
     try:
         raw = json.loads(m.group(1))
     except json.JSONDecodeError:

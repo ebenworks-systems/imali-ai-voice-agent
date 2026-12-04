@@ -129,11 +129,13 @@ class Call:
             turn["agent"] += msg.get("token", "")
             words = len(turn["agent"].split())
             if interrupt_after_words and words >= interrupt_after_words and not msg.get("last"):
-                heard = turn["agent"].strip()
+                # Twilio reports the words its speech had reached when the caller cut in, not every word
+                # sent: a model can send a whole sentence in one piece, long before it is all spoken.
+                heard = " ".join(turn["agent"].split()[:interrupt_after_words])
                 await self.ws.send(json.dumps({"type": "interrupt", "utteranceUntilInterrupt": heard,
-                                               "durationUntilInterruptMs": int(words / 2.6 * 1000)}))
+                                               "durationUntilInterruptMs": int(interrupt_after_words / 2.6 * 1000)}))
                 turn["interrupted_after"] = heard
-                self.show("agent", heard + " —", f"cut off after {words} words")
+                self.show("agent", heard + " —", f"cut off after {interrupt_after_words} words")
                 await self.drain(0.2)
                 break
             if msg.get("last"):

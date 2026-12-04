@@ -79,7 +79,8 @@ class Settings:
     llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model: str = "fast"
-    llm_extra_body: str = ""     # JSON merged into every chat request, such as {"reasoning_effort": "minimal"}
+    llm_extra_body: str = ""     # JSON merged into every chat request, such as {"reasoning_effort": "low"}
+    llm_max_tokens: int = 1024   # counts a thinking model's reasoning too, so it is well above a spoken reply
     book: str = "demo"
     demo_book: Path = ROOT / "data" / "demo_book.json"
     state_path: Path | None = ROOT / "var" / "book-state.json"
@@ -114,6 +115,7 @@ class Settings:
             llm_api_key=os.environ.get("LLM_API_KEY", ""),
             llm_model=os.environ.get("LLM_MODEL", "fast"),
             llm_extra_body=os.environ.get("LLM_EXTRA_BODY", ""),
+            llm_max_tokens=int(os.environ.get("LLM_MAX_TOKENS", "1024")),
             book=os.environ.get("BOOK", "demo"),
             demo_book=Path(os.environ.get("DEMO_BOOK", str(ROOT / "data" / "demo_book.json"))),
             state_path=Path(state) if state else None,

@@ -1,3 +1,4 @@
+import pytest
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def test_dates_and_invoices_are_words():
 def test_opening_line_states_the_balance_from_the_record():
     book = DemoBook(BOOK, None)
     line = opening_line(book.invoices["inv-sipho-0042"], book.business, TODAY)
-    assert line.startswith("Hi Sipho, this is Imali AI, the assistant for Thandi's Corner Shop.")
+    assert line.startswith("Hi Sipho, this is Imali AI calling for Thandi's Corner Shop.")
     assert "invoice forty-two for one thousand two hundred and forty rand" in line
     assert "Saturday the fourteenth of November" in line
     assert not any(ch.isdigit() for ch in line)
@@ -77,3 +78,26 @@ def test_check_action_writes_only_what_the_record_allows():
     assert check_action(Action(readable=False, end=True), inv, TODAY, "CA1").end is False
     declined = check_action(Action("declined", note="lost job", end=True), inv, TODAY, "CA1")
     assert declined.outcome.kind == "declined" and declined.end
+
+
+def _filtered(text: str, step: int) -> str:
+    from imali_voice.script import SpeechFilter
+    f = SpeechFilter()
+    out = "".join(f.feed(text[i:i + step]) for i in range(0, len(text), step))
+    return out + f.flush()
+
+
+@pytest.mark.parametrize("step", [1, 3, 7, 1000])
+def test_the_speech_filter_drops_control_lines_however_the_text_is_split(step):
+    assert _filtered('Thank you.\nACTION {"outcome": "none"}\nGoodbye.', step) == "Thank you.\nGoodbye."
+    assert _filtered('Thank you.\nACTION {"outcome": "confirmed", "date": "20', step) == "Thank you.\n"
+    assert _filtered("Thank you.\nACT", step) == "Thank you.\n"
+    assert _filtered("Actions are noted. ACTION words mid-line stay.", step) == "Actions are noted. ACTION words mid-line stay."
+    assert _filtered("ACTIONS and A day", step) == "ACTIONS and A day"
+
+
+def test_a_cut_off_control_line_is_unreadable_not_speech():
+    from imali_voice.script import parse_action
+    action = parse_action('ACTION {"outcome": "confirmed", "date":')
+    assert action is not None and action.readable is False
+    assert parse_action("Action is needed on this invoice.") is None

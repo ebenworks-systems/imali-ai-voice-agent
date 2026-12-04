@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 
 from .llm import ChatModel
 from .records import Book, Invoice, Outcome, collection_status
-from .script import Action, check_action, opening_line, parse_action, system_prompt
+from .script import Action, check_action, opening_line, parse_action, system_prompt, SpeechFilter
 
 log = logging.getLogger("imali_voice.session")
 
@@ -65,6 +65,7 @@ class Turn:
     agent: str = ""
     model_first_token_ms: float | None = None
     provider: str | None = None             # which provider the gateway used for this reply
+    finish: str | None = None               # why the model stopped: "stop", or "length" at the token cap
     first_word_ms: float | None = None
     reply_ms: float | None = None
     outcome: str | None = None
@@ -185,6 +186,7 @@ class CallSession:
         held: str | None = None
         sent_any = False
         message: dict[str, str] | None = None
+        speech = SpeechFilter()
 
         async def speak(token: str, last: bool) -> None:
             nonlocal sent_any, message
@@ -224,14 +226,16 @@ class CallSession:
                         await self._record(checked.outcome, turn)
                     end_after = checked.end
                     piece = rest.lstrip()
-                    if not piece:
-                        continue
+                piece = speech.feed(piece)
+                if not piece:
+                    continue
                 if not sent_any:
                     await speak(piece, last=False)
                     continue
                 if held is not None:
                     await speak(held, last=False)
                 held = piece
+            turn.finish = getattr(self.model, "last_finish", None)
             if reading_action:
                 # The stream ended before any newline: the reply was one line, a control line or speech.
                 action = parse_action(buffer)
@@ -249,10 +253,8 @@ class CallSession:
                     if checked.end and not checked.clarify:
                         self._finish_after(self.settings.tail_s + 2)
                     return
-            elif held is not None:
-                await speak(held, last=True)
-            elif sent_any:
-                await speak(" ", last=True)
+            elif (final := (held or "") + speech.flush()).strip() or sent_any:
+                await speak(final or " ", last=True)
             else:
                 # A control line with no words after it.
                 await self._say(self._ack(turn.outcome), turn, t0)
@@ -271,7 +273,7 @@ class CallSession:
             return
         turn.reply_ms = (self.clock() - t0) * 1000
         self._event("agent", turn.agent, first_word_ms=round(turn.first_word_ms or 0),
-                    model_first_token_ms=round(turn.model_first_token_ms or 0))
+                    model_first_token_ms=round(turn.model_first_token_ms or 0), finish=turn.finish)
         if end_after:
             self._finish_after(speech_seconds(turn.agent, self.settings) + self.settings.tail_s)
         else:

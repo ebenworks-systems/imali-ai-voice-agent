@@ -4,13 +4,13 @@
 
 ```mermaid
 flowchart LR
-    caller(["Caller's phone"]) -- "dials the demo number" --> voice["Twilio Voice"]
+    caller(["Caller's phone"]) -- "dials the shop's number" --> voice["Twilio Voice"]
     voice -- "POST /twiml (signed)" --> twiml["/twiml<br/>builds the greeting<br/>from the record"]
     twiml -- "Connect + ConversationRelay<br/>welcomeGreeting = the balance" --> voice
-    voice <--> relay["Twilio Conversation Relay<br/>speech to text, text to speech,<br/>turn detection, barge-in"]
-    relay <-- "WebSocket /relay (signed)<br/>prompt, interrupt, dtmf in<br/>text tokens, end out" --> session["CallSession<br/>one per call"]
-    session -- "streamed chat request" --> model["Any OpenAI-compatible model<br/>(the demo: Njere Engine)"]
-    session -- "checked outcome" --> book[("The book<br/>demo shop or a live<br/>Imali AI business")]
+    voice <--> relay["Twilio Conversation Relay<br/>speech to text, text to speech,<br/>turn detection, barge-in<br/>(the caller talking over the agent)"]
+    relay <-- "WebSocket /relay (signed)<br/>prompt, interrupt, keypad tones in<br/>text tokens, end out" --> session["CallSession<br/>one per call"]
+    session -- "streamed chat request" --> model["Any chat model with<br/>an OpenAI-style API"]
+    session -- "checked outcome" --> book[("The book<br/>the shop's own file, or invoices<br/>read from a live Imali AI business")]
     book --> board["/board<br/>the record and the call, live"]
     session --> board
 ```
@@ -19,7 +19,7 @@ Twilio owns the audio. Conversation Relay turns the caller's speech into text, d
 
 ## One call, step by step
 
-1. The caller dials the demo number. Twilio posts to `/twiml`. The service checks `X-Twilio-Signature` and the line's limits (two calls at once, a per-number and a whole-line daily ceiling kept in SQLite), then reads the invoice from the book.
+1. The caller dials the shop's number. Twilio posts to `/twiml`. The service checks `X-Twilio-Signature` and the line's limits (two calls at once, a per-number and a whole-line daily ceiling kept in SQLite), then reads the invoice from the book.
 2. Code builds the opening line from the record: who is calling, the invoice, the balance, the due date and one question. It goes back as the `welcomeGreeting` of `<ConversationRelay>`, so Twilio speaks it the instant the call connects. No model runs before the caller hears the amount, and the amount always matches the record.
 3. Conversation Relay opens the WebSocket to `/relay` (signed again) and sends `setup`. A `CallSession` starts with the greeting as the first message of the conversation.
 4. Each time the caller finishes a sentence, Twilio sends a `prompt`. The session asks the model for a reply and streams it back token by token, so Twilio starts speaking on the first words.
@@ -40,7 +40,7 @@ Conversation Relay is started with `interruptible="any"`, `welcomeGreetingInterr
 
 The book is an interface with two implementations:
 
-- `DemoBook` reads `data/demo_book.json`, an invented shop with invented customers, and writes each call's outcome to a state file. The demo line resets the shop for each call.
+- `DemoBook` reads `data/demo_book.json`, Thandi's Corner Shop and its customers, and writes each call's outcome to a state file. The book is reset for each call, so every caller starts from the same invoices.
 - `ImaliBook` reads invoices from a live Imali AI business through its merchant API (`GET /api/v1/merchant/invoices`, a key with `invoices:read`) and keeps the call outcome in this service's state file.
 
 The board at `/board` reads `/board.json`: the invoices with their collection status, the live call's turns and the last ten calls. A caller's number is masked everywhere (`*** *** **42`), and the daily limits count numbers by a salted hash, so no full number is kept.

@@ -64,7 +64,8 @@ def make_model(settings: Settings) -> ChatModel:
     extra = json.loads(settings.llm_extra_body) if settings.llm_extra_body.strip() else {}
     if not isinstance(extra, dict):
         raise SystemExit("LLM_EXTRA_BODY must be a JSON object")
-    return OpenAICompatible(settings.llm_base_url, settings.llm_api_key, settings.llm_model, extra_body=extra)
+    return OpenAICompatible(settings.llm_base_url, settings.llm_api_key, settings.llm_model,
+                            max_tokens=settings.llm_max_tokens, extra_body=extra)
 
 
 class DailyLimits:

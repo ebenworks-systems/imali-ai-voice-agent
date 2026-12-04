@@ -161,3 +161,56 @@ async def test_silence_gets_one_check_then_a_goodbye(tmp_path):
 def test_caller_numbers_are_masked():
     assert mask_number("+12025550142") == "*** *** **42"
     assert mask_number(None) == "hidden"
+
+
+@pytest.mark.asyncio
+async def test_a_control_line_cut_off_by_the_token_cap_is_never_spoken(tmp_path):
+    # Seen on 4 Dec 2026 with a thinking model: its reasoning used the token cap and the reply stopped
+    # inside the control line. The caller hears a fixed line, and nothing is written to the record.
+    session, sent, book, _ = make(['ACTION {"outcome": "confirmed", "date": "20'], tmp_path)
+    await setup(session)
+    await session.handle({"type": "prompt", "voicePrompt": "Yes, five hundred on Friday.", "last": True})
+    await settle(session)
+    assert "ACTION" not in spoken(sent) and "{" not in spoken(sent)
+    assert spoken(sent) == "Sorry, I missed that. Could you say it again?"
+    assert book.snapshot()["invoices"][0].get("collection") in (None, {})
+
+
+@pytest.mark.asyncio
+async def test_a_second_control_line_later_in_the_reply_is_not_spoken(tmp_path):
+    session, sent, _, _ = make([
+        'ACTION {"outcome": "none"}\nOf course, Sipho.\nACTION {"outcome": "none"}\nIs there anything else?',
+    ], tmp_path)
+    await setup(session)
+    await session.handle({"type": "prompt", "voicePrompt": "Can you repeat that?", "last": True})
+    await settle(session)
+    assert "ACTION" not in spoken(sent)
+    assert spoken(sent).split() == ["Of", "course,", "Sipho.", "Is", "there", "anything", "else?"]
+    assert session.history[-1]["content"] == spoken(sent)
+
+
+@pytest.mark.asyncio
+async def test_the_model_client_sends_the_token_cap_and_keeps_the_finish_reason():
+    import json as _json
+
+    import httpx
+
+    from imali_voice.llm import OpenAICompatible
+
+    seen = {}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.update(_json.loads(request.content))
+        body = ('data: {"choices": [{"delta": {"content": "Thank you"}}]}\n\n'
+                'data: {"choices": [{"delta": {}, "finish_reason": "length"}]}\n\n'
+                "data: [DONE]\n\n")
+        return httpx.Response(200, headers={"x-njere-provider": "vertex"}, content=body.encode())
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    model = OpenAICompatible("https://gateway.test/v1", "k", "fast", max_tokens=1024, client=client,
+                             extra_body={"reasoning_effort": "low"})
+    pieces = [p async for p in model.stream([{"role": "user", "content": "hi"}])]
+    assert pieces == ["Thank you"]
+    assert seen["max_tokens"] == 1024 and seen["reasoning_effort"] == "low" and seen["stream"] is True
+    assert model.last_finish == "length" and model.last_provider == "vertex"
+    await client.aclose()
